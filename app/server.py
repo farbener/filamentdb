@@ -366,6 +366,14 @@ def store_plugin(data):
     return manifest
 
 
+PLUGIN_DOWNLOAD = """<h2>Erstinstallation</h2>
+<ol><li><a href="/plugin/autopaint/AutoPaintPlugin.dll" download>AutoPaintPlugin.dll herunterladen</a></li>
+<li>HueForge schliessen.</li>
+<li>Die Datei in den Ordner <code>%APPDATA%\\HueForge\\PlugIns</code> kopieren
+(im Explorer oben in die Adresszeile eingeben).</li>
+<li>HueForge starten: Menü <b>Plugins &gt; Auto-Paint</b>. Künftige Versionen kommen automatisch.</li></ol>"""
+
+
 PLUGIN_PAGE = """<!doctype html>
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -374,6 +382,8 @@ PLUGIN_PAGE = """<!doctype html>
 button{padding:.5rem 1rem}#out{margin-top:1rem;white-space:pre-wrap}</style></head>
 <body><h1>Auto-Paint Update</h1>
 <p>Aktuell bereit: <b>{current}</b></p>
+{download}
+<h2>Neue Version hochladen</h2>
 <p>Neue <code>AutoPaintPlugin.dll</code> wählen und hochladen. HueForge holt die neue
 Version beim nächsten Start automatisch.</p>
 <input type="file" id="file" accept=".dll"> <button id="go">Hochladen</button>
@@ -467,7 +477,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/plugin/autopaint":
             manifest = plugin_manifest()
             current = f"Version {manifest['version']} ({manifest['uploaded_at']})" if manifest else "noch keine"
-            self.send(200, PLUGIN_PAGE.replace("{current}", current), "text/html; charset=utf-8")
+            download = PLUGIN_DOWNLOAD if manifest else ""
+            page = PLUGIN_PAGE.replace("{current}", current).replace("{download}", download)
+            self.send(200, page, "text/html; charset=utf-8")
         elif path == "/plugin/autopaint/manifest.json":
             manifest = plugin_manifest()
             if not manifest:
