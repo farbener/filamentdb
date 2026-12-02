@@ -108,7 +108,9 @@ FilamentDB also hands out updates for the Auto-Paint HueForge plugin.
    checks its SHA-256 and replaces itself. It is active after HueForge restarts.
 
 Endpoints (same password as the app): `GET /plugin/autopaint/manifest.json`,
-`GET /plugin/autopaint/AutoPaintPlugin.dll`, `POST /plugin/autopaint` (DLL as body).
+`GET /plugin/autopaint/AutoPaintPlugin.dll` (used by the updater),
+`GET /plugin/autopaint/AutoPaintPlugin.zip` (first install via HueForge: Plugins -> Install Plugin...),
+`POST /plugin/autopaint` (DLL as body).
 Only the newest upload is kept, in `data/plugins/autopaint/`.
 
 ## Backup

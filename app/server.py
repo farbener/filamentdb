@@ -367,11 +367,17 @@ def store_plugin(data):
 
 
 PLUGIN_DOWNLOAD = """<h2>Erstinstallation</h2>
-<ol><li><a href="/plugin/autopaint/AutoPaintPlugin.dll" download>AutoPaintPlugin.dll herunterladen</a></li>
-<li>HueForge schliessen.</li>
-<li>Die Datei in den Ordner <code>%APPDATA%\\HueForge\\PlugIns</code> kopieren
-(im Explorer oben in die Adresszeile eingeben).</li>
-<li>HueForge starten: Menü <b>Plugins &gt; Auto-Paint</b>. Künftige Versionen kommen automatisch.</li></ol>"""
+<ol><li><a href="/plugin/autopaint/AutoPaintPlugin.zip" download>AutoPaintPlugin.zip herunterladen</a></li>
+<li>In HueForge: Menü <b>Plugins &gt; Install Plugin...</b> und die ZIP-Datei wählen.</li>
+<li>HueForge neu starten: Menü <b>Plugins &gt; Auto-Paint</b>. Künftige Versionen kommen automatisch.</li></ol>"""
+
+
+def plugin_zip():
+    """HueForge's "Install Plugin..." only takes a ZIP with the DLL inside."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(PLUGIN_DLL, "AutoPaintPlugin.dll")
+    return buf.getvalue()
 
 
 PLUGIN_PAGE = """<!doctype html>
@@ -485,6 +491,10 @@ class Handler(BaseHTTPRequestHandler):
             if not manifest:
                 return self.error(HTTPStatus.NOT_FOUND, "kein Update vorhanden")
             self.send_json(manifest)
+        elif path == "/plugin/autopaint/AutoPaintPlugin.zip":
+            if not PLUGIN_DLL.exists():
+                return self.error(HTTPStatus.NOT_FOUND, "kein Update vorhanden")
+            self.send(200, plugin_zip(), "application/zip", "AutoPaintPlugin.zip")
         elif path == "/plugin/autopaint/AutoPaintPlugin.dll":
             if not PLUGIN_DLL.exists():
                 return self.error(HTTPStatus.NOT_FOUND, "kein Update vorhanden")
