@@ -112,6 +112,7 @@
       <a class="btn" href="export/hueforge.json">⬇ HueForge-Bibliothek</a>
       <a class="btn" href="export/bambu.zip">⬇ Bambu-Studio-Profile</a>
       <a class="btn" href="export/backup.csv">⬇ CSV-Backup</a>
+      <a class="btn" href="changes">📜 Änderungen</a>
     </div>
     <p>HueForge: Filaments → Import, JSON-Datei wählen. Exportiert werden nur Einträge mit TD-Wert und mindestens 1 Spule.<br>
        Bambu Studio: ZIP entpacken, dann File → Import → Import Configs und die JSON-Dateien wählen. Ein Profil pro Marke + Material.</p>
@@ -149,7 +150,8 @@
       <div><label>Marke *</label><input name="brand" required list="brandList"></div>
       <div><label>Material *</label><input name="material" required list="materialList" placeholder="PLA, PETG…"></div>
       <div><label>Farbname * (wie auf der Spule)</label><input name="color_name" required></div>
-      <div><label>Farbe</label><input name="color_hex" type="color" value="#808080"></div>
+      <div><label>Farbe</label><input name="color_hex" type="color" value="#808080">
+        <div class="meta" id="colorHint" hidden></div></div>
       <div><label>Oberfläche</label>
         <select name="finish">
           <option value="standard">Standard</option><option value="matte">Matt</option><option value="silk">Seide (Silk)</option>
@@ -165,7 +167,7 @@
         <div class="row" id="td1Reading" hidden style="margin-top:6px">
           <div class="swatch" id="td1Swatch"></div>
           <span id="td1Text" style="flex:1"></span>
-          <button type="button" id="td1Color">Farbe übernehmen</button>
+          <button type="button" id="td1Color" title="Der TD1 misst durchscheinendes Licht: die Farbe ist meist bläulich verfälscht">TD1-Farbe übernehmen (ungenau)</button>
         </div>
         <details id="td1Debug" hidden style="margin-top:6px">
           <summary class="meta">TD1 Rohdaten</summary>
@@ -298,7 +300,40 @@ function openForm(item = null, { prefill = {}, notice = "", offerLink = false } 
   $("#linkSelect").innerHTML = '<option value="">Nein, neuen Eintrag erstellen</option>' +
     unlinked.map(f => `<option value="${f.id}">${esc(f.material)} · ${esc(f.brand)} ${esc(f.color_label)}</option>`).join("");
   $("#formDialog").showModal();
+  checkOfficialColor();
 }
+
+// ---------- colour check ----------
+// The colour goes 1:1 into HueForge, so a wrong colour means wrong prints.
+// Suggest the maker's published code; flag the untouched default grey.
+const DEFAULT_COLOR = "#808080";
+let officialRequest = 0;
+async function checkOfficialColor() {
+  const hint = $("#colorHint");
+  const el = form.elements;
+  const ticket = ++officialRequest;
+  let official = null;
+  if (el.brand.value && el.material.value && el.color_name.value) {
+    const q = new URLSearchParams({ brand: el.brand.value, material: el.material.value, name: el.color_name.value });
+    try { official = (await api(`api/official-color?${q}`)).color_hex || null; } catch { /* offline: no hint */ }
+  }
+  if (ticket !== officialRequest) return; // a newer check is running
+  const current = el.color_hex.value.toLowerCase();
+  if (official && current === DEFAULT_COLOR) {
+    el.color_hex.value = official; // nothing chosen yet: take the maker's colour
+    hint.textContent = `Herstellerfarbe ${official} eingesetzt.`;
+  } else if (official && current !== official) {
+    hint.innerHTML = `Hersteller: <span class="swatch" style="display:inline-block;width:12px;height:12px;background:${official}"></span> ${official} ` +
+      `<button type="button" id="useOfficial">übernehmen</button>`;
+    $("#useOfficial").onclick = () => { el.color_hex.value = official; checkOfficialColor(); };
+  } else if (!official && current === DEFAULT_COLOR) {
+    hint.textContent = "Farbe noch nicht gesetzt (Grau ist nur der Platzhalter).";
+  } else {
+    hint.textContent = official ? "Entspricht der Herstellerfarbe." : "";
+  }
+  hint.hidden = !hint.textContent;
+}
+["brand", "material", "color_name", "color_hex"].forEach(n => form.elements[n].addEventListener("change", checkOfficialColor));
 
 $("#linkSelect").addEventListener("change", () => {
   const f = filaments.find(x => x.id == $("#linkSelect").value);
@@ -369,6 +404,7 @@ async function suggestFromLookup(code, hint) {
     filled.push(name);
   }
   if (filled.length) {
+    checkOfficialColor();
     const how = res.source === "claude" ? "KI-Vorschlag" : "Vorschlag";
     notice.textContent = `${base} ${how}, bitte prüfen (TD selbst messen). ${res.message || ""}`.trim();
   } else {
@@ -585,7 +621,8 @@ $("#td1Btn").addEventListener("click", async () => {
 
 $("#td1Color").addEventListener("click", () => {
   form.elements.color_hex.value = td1.hex;
-  toast("Farbe übernommen");
+  toast("TD1-Farbe übernommen (meist bläulich, bitte prüfen)");
+  checkOfficialColor();
 });
 
 load();

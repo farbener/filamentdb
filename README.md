@@ -97,6 +97,18 @@ Bambu Studio gets one user preset per brand + material (colours are set per
 AMS slot). Presets inherit from `Generic <material> @base` and set vendor,
 type and nozzle/bed temperatures (midpoint of the label range).
 
+## Colours and the change log
+
+The colour goes straight into HueForge, so it has to be right. For Bambu Lab
+PLA Basic the form fills in the maker's published hex code (`app/colors.py`)
+and offers it when a different colour is set. The grey placeholder is flagged.
+TD1 colour readings are labelled as inaccurate: the TD1 measures light shining
+through the filament, which gives a blue cast. Its TD values are fine.
+
+Every change (new, edited, deleted entries and Auto-Paint uploads) is appended
+to `data/changes.log` with time, client address and old/new values. View it
+under **📜 Änderungen** (`/changes`).
+
 ## Auto-Paint plugin updates
 
 FilamentDB also hands out updates for the Auto-Paint HueForge plugin.

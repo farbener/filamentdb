@@ -16,6 +16,9 @@ Environment variables:
   ANTHROPIC_API_KEY  optional; fills in new barcodes with Claude + web search
                   (see lookup.py for ANTHROPIC_MODEL, LOOKUP_LIMIT_PER_HOUR)
 
+Every create/update/delete and plugin upload is appended to DATA_DIR/changes.log
+(JSON lines: time, client address, what changed). View it at /changes.
+
 Also hosts updates for the Auto-Paint HueForge plugin: upload a new
 AutoPaintPlugin.dll at /plugin/autopaint; the plugin checks
 /plugin/autopaint/manifest.json and downloads /plugin/autopaint/AutoPaintPlugin.dll.
@@ -38,6 +41,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import colors
 import lookup
 
 APP_DIR = Path(__file__).parent
@@ -324,6 +328,73 @@ def export_csv():
     return buf.getvalue()
 
 
+# ---------- change log ----------
+# Append-only, one JSON object per line, so it survives crashes and is easy to
+# read with any tool. Only fields that actually changed are recorded.
+
+CHANGE_LOG = DATA_DIR / "changes.log"
+
+
+def log_change(client, action, item_id=None, label=None, changes=None):
+    entry = {"time": now(), "client": client, "action": action}
+    if item_id is not None:
+        entry["id"] = item_id
+    if label:
+        entry["label"] = label
+    if changes:
+        entry["changes"] = changes
+    with CHANGE_LOG.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    print("change:", json.dumps(entry, ensure_ascii=False))
+
+
+def diff(before, after):
+    """{field: [old, new]} for editable fields that differ."""
+    return {k: [before.get(k), after.get(k)] for k in FIELDS
+            if k in after and before.get(k) != after.get(k)}
+
+
+def item_label(item):
+    return f"{item['brand']} {item['material']} {item['color_name']}" if item else None
+
+
+def read_changes(limit=300):
+    if not CHANGE_LOG.exists():
+        return []
+    lines = CHANGE_LOG.read_text(encoding="utf-8").splitlines()[-limit:]
+    out = []
+    for line in reversed(lines):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+CHANGES_PAGE = """<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FilamentDB Änderungen</title>
+<style>body{font-family:system-ui,sans-serif;margin:1rem}table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid #ccc;padding:.3rem .5rem;text-align:left;vertical-align:top;font-size:.9rem}
+code{white-space:nowrap}</style></head>
+<body><h1>Änderungen</h1><p><a href="/">Zurück zur Liste</a> · neueste zuerst, max. 300</p>
+<table><thead><tr><th>Zeit (UTC)</th><th>Von</th><th>Aktion</th><th>Filament</th><th>Was</th></tr></thead>
+<tbody id="rows"></tbody></table>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c]));
+const names = {create:"neu", update:"geändert", delete:"gelöscht", plugin_upload:"Auto-Paint hochgeladen"};
+fetch("/api/changes").then(r => r.json()).then(list => {
+  document.getElementById("rows").innerHTML = list.map(e => {
+    const what = Object.entries(e.changes || {}).map(([k, v]) =>
+      Array.isArray(v) ? `<code>${esc(k)}: ${esc(v[0])} → ${esc(v[1])}</code>` : `<code>${esc(k)}: ${esc(v)}</code>`).join("<br>");
+    return `<tr><td>${esc(e.time.replace("T", " ").replace("+00:00", ""))}</td><td>${esc(e.client)}</td>` +
+      `<td>${esc(names[e.action] || e.action)}</td><td>${esc(e.label)}</td><td>${what}</td></tr>`;
+  }).join("") || "<tr><td colspan=5>Noch keine Änderungen.</td></tr>";
+});
+</script></body></html>"""
+
+
 # ---------- Auto-Paint plugin updates ----------
 # Only one file is kept: the newest DLL plus a manifest with its version and
 # SHA-256, which the plugin checks before replacing itself.
@@ -452,6 +523,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return False
 
+    def client(self):
+        return self.client_address[0]
+
     def route_id(self, prefix):
         match = re.fullmatch(prefix + r"(\d+)", self.path)
         return int(match.group(1)) if match else None
@@ -480,6 +554,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, export_bambu_zip(), "application/zip", "FilamentDB_BambuStudio.zip")
         elif path == "/export/backup.csv":
             self.send(200, export_csv(), "text/csv; charset=utf-8", "FilamentDB_backup.csv")
+        elif path == "/changes":
+            self.send(200, CHANGES_PAGE, "text/html; charset=utf-8")
+        elif path == "/api/changes":
+            self.send_json(read_changes())
+        elif path == "/api/official-color":
+            from urllib.parse import parse_qs, urlparse
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            hex_code = colors.official_color(q.get("brand"), q.get("material"), q.get("name"))
+            self.send_json({"color_hex": hex_code} if hex_code else {})
         elif path == "/plugin/autopaint":
             manifest = plugin_manifest()
             current = f"Version {manifest['version']} ({manifest['uploaded_at']})" if manifest else "noch keine"
@@ -513,7 +596,8 @@ class Handler(BaseHTTPRequestHandler):
                 manifest = store_plugin(self.rfile.read(length))
             except ValueError as exc:
                 return self.error(HTTPStatus.BAD_REQUEST, str(exc))
-            print(f"Auto-Paint {manifest['version']} hochgeladen")
+            log_change(self.client(), "plugin_upload", label=f"Auto-Paint {manifest['version']}",
+                       changes={"sha256": manifest["sha256"]})
             return self.send_json(manifest, HTTPStatus.CREATED)
         if self.path != "/api/filaments":
             return self.error(HTTPStatus.NOT_FOUND, "nicht gefunden")
@@ -521,19 +605,27 @@ class Handler(BaseHTTPRequestHandler):
             new_id = insert_filament(clean(self.read_json()))
         except (ValueError, json.JSONDecodeError) as exc:
             return self.error(HTTPStatus.BAD_REQUEST, str(exc))
-        self.send_json(get_filament(new_id), HTTPStatus.CREATED)
+        item = get_filament(new_id)
+        log_change(self.client(), "create", new_id, item_label(item),
+                   {k: item[k] for k in FIELDS if item.get(k) is not None})
+        self.send_json(item, HTTPStatus.CREATED)
 
     def do_PUT(self):
         if not self.authorized():
             return
         fid = self.route_id("/api/filaments/")
-        if fid is None or not get_filament(fid):
+        before = get_filament(fid) if fid is not None else None
+        if not before:
             return self.error(HTTPStatus.NOT_FOUND, "nicht gefunden")
         try:
             update_filament(fid, clean(self.read_json()))
         except (ValueError, json.JSONDecodeError) as exc:
             return self.error(HTTPStatus.BAD_REQUEST, str(exc))
-        self.send_json(get_filament(fid))
+        after = get_filament(fid)
+        changes = diff(before, after)
+        if changes:
+            log_change(self.client(), "update", fid, item_label(after), changes)
+        self.send_json(after)
 
     def do_DELETE(self):
         if not self.authorized():
@@ -541,8 +633,12 @@ class Handler(BaseHTTPRequestHandler):
         fid = self.route_id("/api/filaments/")
         if fid is None:
             return self.error(HTTPStatus.NOT_FOUND, "nicht gefunden")
+        before = get_filament(fid)
         with db() as conn:
             conn.execute("DELETE FROM filaments WHERE id = ?", (fid,))
+        if before:
+            log_change(self.client(), "delete", fid, item_label(before),
+                       {k: before[k] for k in FIELDS if before.get(k) is not None})
         self.send_json({"deleted": fid})
 
     def log_message(self, fmt, *args):

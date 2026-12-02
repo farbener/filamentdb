@@ -19,6 +19,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
+import colors
+
 KEY_FILE = os.path.join(os.environ.get("DATA_DIR", "/data"), "anthropic.key")
 
 
@@ -143,7 +145,7 @@ SYSTEM = (
     "You identify 3D printer filament spools from a barcode (EAN/UPC). Use web search "
     "to find the product. Answer ONLY with one JSON object, no other text, with these "
     "keys: brand, material (PLA, PETG, TPU, ...), color_name (as printed by the "
-    "manufacturer, English), color_hex (#rrggbb, best estimate of the colour), finish "
+    "manufacturer, English), color_hex (#rrggbb, ONLY the hex code the manufacturer publishes for this colour, else null), finish "
     "(standard|matte|silk|transparent|multicolor|metallic), weight_g, nozzle_min, "
     "nozzle_max, bed_min, bed_max (manufacturer's recommended temperatures in C), "
     "source_url. Use null for anything you could not find in a source. Never guess "
@@ -228,6 +230,12 @@ def lookup(code):
         if fields:
             source = "barcode-db"
             message = f"Aus Barcode-Datenbank: {info.get('title') or ''}".strip()
+
+    # A published maker colour beats any suggestion; a guessed colour is worse
+    # than none (it ends up in HueForge as the real colour).
+    official = colors.official_color(fields.get("brand"), fields.get("material"), fields.get("color_name"))
+    if official:
+        fields["color_hex"] = official
 
     result = {"fields": fields, "source": source, "message": message, "ai_enabled": enabled()}
     if fields:  # don't cache failures, they may be temporary
