@@ -15,9 +15,14 @@ Environment variables:
                   (default "Bambu Lab P1S 0.4 nozzle")
   ANTHROPIC_API_KEY  optional; fills in new barcodes with Claude + web search
                   (see lookup.py for ANTHROPIC_MODEL, LOOKUP_LIMIT_PER_HOUR)
+
+Also hosts updates for the Auto-Paint HueForge plugin: upload a new
+AutoPaintPlugin.dll at /plugin/autopaint; the plugin checks
+/plugin/autopaint/manifest.json and downloads /plugin/autopaint/AutoPaintPlugin.dll.
 """
 
 import base64
+import hashlib
 import csv
 import io
 import json
@@ -319,6 +324,73 @@ def export_csv():
     return buf.getvalue()
 
 
+# ---------- Auto-Paint plugin updates ----------
+# Only one file is kept: the newest DLL plus a manifest with its version and
+# SHA-256, which the plugin checks before replacing itself.
+
+PLUGIN_DIR = DATA_DIR / "plugins" / "autopaint"
+PLUGIN_DLL = PLUGIN_DIR / "AutoPaintPlugin.dll"
+PLUGIN_MANIFEST = PLUGIN_DIR / "manifest.json"
+PLUGIN_MAX_BYTES = 20 * 1024 * 1024
+# The plugin embeds this marker, so the version needs no typing and a wrong
+# file is rejected.
+VERSION_MARKER = re.compile(rb"AUTOPAINT_VERSION=(\d+\.\d+\.\d+);")
+
+
+def plugin_manifest():
+    if not PLUGIN_MANIFEST.exists():
+        return None
+    return json.loads(PLUGIN_MANIFEST.read_text(encoding="utf-8"))
+
+
+def store_plugin(data):
+    """Validate and store an uploaded DLL. Returns the manifest. Raises ValueError."""
+    if len(data) > PLUGIN_MAX_BYTES:
+        raise ValueError("Datei ist zu gross")
+    if not data.startswith(b"MZ"):
+        raise ValueError("Keine Windows-DLL")
+    match = VERSION_MARKER.search(data)
+    if not match:
+        raise ValueError("Keine Auto-Paint-DLL (Versionsangabe fehlt)")
+    manifest = {
+        "version": match.group(1).decode(),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
+        "uploaded_at": now(),
+    }
+    PLUGIN_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = PLUGIN_DLL.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(PLUGIN_DLL)
+    PLUGIN_MANIFEST.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+PLUGIN_PAGE = """<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-Paint Update</title>
+<style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:2rem auto;padding:0 1rem}
+button{padding:.5rem 1rem}#out{margin-top:1rem;white-space:pre-wrap}</style></head>
+<body><h1>Auto-Paint Update</h1>
+<p>Aktuell bereit: <b>{current}</b></p>
+<p>Neue <code>AutoPaintPlugin.dll</code> wählen und hochladen. HueForge holt die neue
+Version beim nächsten Start automatisch.</p>
+<input type="file" id="file" accept=".dll"> <button id="go">Hochladen</button>
+<div id="out"></div>
+<script>
+document.getElementById("go").onclick = async () => {
+  const f = document.getElementById("file").files[0], out = document.getElementById("out");
+  if (!f) { out.textContent = "Bitte zuerst eine Datei wählen."; return; }
+  out.textContent = "Lade hoch...";
+  const r = await fetch("/plugin/autopaint", {method: "POST", body: f,
+    headers: {"Content-Type": "application/octet-stream"}});
+  const j = await r.json();
+  out.textContent = r.ok ? "Bereit: Version " + j.version + "\nSHA-256: " + j.sha256 : "Fehler: " + j.error;
+};
+</script></body></html>"""
+
+
 # ---------- HTTP ----------
 
 class Handler(BaseHTTPRequestHandler):
@@ -392,12 +464,35 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, export_bambu_zip(), "application/zip", "FilamentDB_BambuStudio.zip")
         elif path == "/export/backup.csv":
             self.send(200, export_csv(), "text/csv; charset=utf-8", "FilamentDB_backup.csv")
+        elif path == "/plugin/autopaint":
+            manifest = plugin_manifest()
+            current = f"Version {manifest['version']} ({manifest['uploaded_at']})" if manifest else "noch keine"
+            self.send(200, PLUGIN_PAGE.replace("{current}", current), "text/html; charset=utf-8")
+        elif path == "/plugin/autopaint/manifest.json":
+            manifest = plugin_manifest()
+            if not manifest:
+                return self.error(HTTPStatus.NOT_FOUND, "kein Update vorhanden")
+            self.send_json(manifest)
+        elif path == "/plugin/autopaint/AutoPaintPlugin.dll":
+            if not PLUGIN_DLL.exists():
+                return self.error(HTTPStatus.NOT_FOUND, "kein Update vorhanden")
+            self.send(200, PLUGIN_DLL.read_bytes(), "application/octet-stream", "AutoPaintPlugin.dll")
         else:
             self.error(HTTPStatus.NOT_FOUND, "nicht gefunden")
 
     def do_POST(self):
         if not self.authorized():
             return
+        if self.path == "/plugin/autopaint":
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > PLUGIN_MAX_BYTES:
+                return self.error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Datei ist zu gross")
+            try:
+                manifest = store_plugin(self.rfile.read(length))
+            except ValueError as exc:
+                return self.error(HTTPStatus.BAD_REQUEST, str(exc))
+            print(f"Auto-Paint {manifest['version']} hochgeladen")
+            return self.send_json(manifest, HTTPStatus.CREATED)
         if self.path != "/api/filaments":
             return self.error(HTTPStatus.NOT_FOUND, "nicht gefunden")
         try:

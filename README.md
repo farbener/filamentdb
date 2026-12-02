@@ -97,6 +97,20 @@ Bambu Studio gets one user preset per brand + material (colours are set per
 AMS slot). Presets inherit from `Generic <material> @base` and set vendor,
 type and nozzle/bed temperatures (midpoint of the label range).
 
+## Auto-Paint plugin updates
+
+FilamentDB also hands out updates for the Auto-Paint HueForge plugin.
+
+1. Open `http://<nas>:8099/plugin/autopaint`, pick the new `AutoPaintPlugin.dll`
+   and click **Hochladen**. The version is read from the DLL itself; files
+   without it are rejected.
+2. On the next HueForge start the plugin finds the newer version, downloads it,
+   checks its SHA-256 and replaces itself. It is active after HueForge restarts.
+
+Endpoints (same password as the app): `GET /plugin/autopaint/manifest.json`,
+`GET /plugin/autopaint/AutoPaintPlugin.dll`, `POST /plugin/autopaint` (DLL as body).
+Only the newest upload is kept, in `data/plugins/autopaint/`.
+
 ## Backup
 
 Everything is in `/mnt/POOL/apps/filamentdb/data/filaments.db`. Include the
