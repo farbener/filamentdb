@@ -396,7 +396,7 @@ document.getElementById("go").onclick = async () => {
   const r = await fetch("/plugin/autopaint", {method: "POST", body: f,
     headers: {"Content-Type": "application/octet-stream"}});
   const j = await r.json();
-  out.textContent = r.ok ? "Bereit: Version " + j.version + "\nSHA-256: " + j.sha256 : "Fehler: " + j.error;
+  out.textContent = r.ok ? "Bereit: Version " + j.version + "\\nSHA-256: " + j.sha256 : "Fehler: " + j.error;
 };
 </script></body></html>"""
 
